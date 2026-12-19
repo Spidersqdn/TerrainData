@@ -1,0 +1,105 @@
+name: Build and deploy Terrain z10
+on:
+  workflow_dispatch:
+    inputs:
+      country:
+        description: Country to rebuild (DEPLOY reuses existing Release)
+        type: choice
+        required: true
+        default: ALL
+        options: [ALL, MM, LA, KH, VN, MY, DEPLOY]
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+concurrency:
+  group: country-pages
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: terraindata-z10
+      COUNTRY: ${{ inputs.country }}
+      PATTERN: '(MM|LA|KH|VN|MY)-terrain\.pmtiles'
+      LIMIT: '900000000'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/configure-pages@v5
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Restore existing country files from Release
+        run: |
+          set -euo pipefail
+          mkdir -p site new
+          gh release list --limit 100 --json tagName > "$RUNNER_TEMP/releases.json"
+          if jq -e --arg tag "$TAG" 'any(.tagName == $tag)' "$RUNNER_TEMP/releases.json"; then
+            gh release view "$TAG" --json assets > "$RUNNER_TEMP/assets.json"
+            if jq -e '.assets | any(.name | endswith(".pmtiles"))' "$RUNNER_TEMP/assets.json"; then
+              gh release download "$TAG" -p '*.pmtiles' -D site
+            fi
+          else
+            echo "No existing Release; first build."
+          fi
+      - name: Generate 40 km buffered country regions
+        if: inputs.country != 'DEPLOY'
+        run: |
+          set -euo pipefail
+          pip install 'shapely==2.1.2' 'pyproj==3.7.2' pmtiles
+          curl -fL --retry 3 --max-time 180 \
+            https://raw.githubusercontent.com/nvkelso/natural-earth-vector/v5.1.2/geojson/ne_10m_admin_0_countries.geojson \
+            -o "$RUNNER_TEMP/countries.geojson"
+          python tools/regions.py "$RUNNER_TEMP/countries.geojson" regions
+      - name: Build selected countries
+        if: inputs.country != 'DEPLOY'
+        run: |
+          set -euo pipefail
+          case "$COUNTRY" in
+            ALL) codes=(MM LA KH VN MY);;
+            MM|LA|KH|VN|MY) codes=("$COUNTRY");;
+            *) exit 1;;
+          esac
+          for code in "${codes[@]}"; do
+            python tools/terrain.py "new/$code-terrain.pmtiles" --region="regions/$code.geojson"
+            test -s "new/$code-terrain.pmtiles"
+          done
+          cp new/*.pmtiles site/
+      - name: Stage and validate complete candidate site
+        run: |
+          set -euo pipefail
+          cp README.md site/README.md
+          printf '%s\n' '<!doctype html><meta charset=utf-8><title>TerrainData</title><p>AirNavFlow planning data. Terrain Tiles: Mapzen / AWS Open Data. Not for navigation.</p>' > site/index.html
+          python tools/check_site.py site --limit "$LIMIT" --pattern "$PATTERN" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Upload selected files to Release
+        if: inputs.country != 'DEPLOY'
+        run: |
+          set -euo pipefail
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --target main --latest=false --title "TerrainData" --notes "Country PMTiles, planning only."
+          fi
+          gh release upload "$TAG" new/*.pmtiles --clobber
+      - name: Save all five generated regions for review
+        if: inputs.country != 'DEPLOY'
+        uses: actions/upload-artifact@v4
+        with:
+          name: buffered-regions
+          path: regions/*.geojson
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: deployment
+        uses: actions/deploy-pages@v4
+        with:
+          timeout: 1800000
+      - name: Verify deployed range endpoints and sizes
+        run: |
+          set -euo pipefail
+          python tools/check_site.py site --limit "$LIMIT" --pattern "$PATTERN" \
+            --url "https://spidersqdn.github.io/TerrainData/" | tee -a "$GITHUB_STEP_SUMMARY"

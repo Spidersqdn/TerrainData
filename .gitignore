@@ -1,0 +1,7 @@
+*.pmtiles
+*.pmtiles.partial
+*.pdf
+/regions/
+/site/
+/new/
+__pycache__/
