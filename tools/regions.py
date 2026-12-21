@@ -1,4 +1,4 @@
-"""Generate five WGS84 coverage GeoJSON files from Natural Earth v5.1.2."""
+"""Generate six WGS84 coverage GeoJSON files from Natural Earth v5.1.2."""
 import argparse
 import json
 from pathlib import Path
@@ -7,7 +7,7 @@ from shapely import make_valid
 from shapely.geometry import shape, mapping
 from shapely.ops import transform, unary_union
 
-CODES = {"MM": "MMR", "LA": "LAO", "KH": "KHM", "VN": "VNM", "MY": "MYS"}
+CODES = {"MM": "MMR", "LA": "LAO", "KH": "KHM", "VN": "VNM", "MY": "MYS", "SG": "SGP"}
 BUFFER_M = 40000
 
 def coverage(features, iso):
