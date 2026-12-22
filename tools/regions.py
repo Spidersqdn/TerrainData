@@ -1,4 +1,4 @@
-"""Generate six WGS84 coverage GeoJSON files from Natural Earth v5.1.2."""
+"""Generate WGS84 country and shared MY-SG coverage GeoJSON files from Natural Earth v5.1.2."""
 import argparse
 import json
 from pathlib import Path
@@ -33,8 +33,9 @@ def main():
     args = parser.parse_args()
     features = json.loads(args.source.read_text())["features"]
     args.output.mkdir(parents=True, exist_ok=True)
-    for code, iso in CODES.items():
-        geom = coverage(features, iso)
+    regions = {code: coverage(features, iso) for code, iso in CODES.items()}
+    regions['MY-SG'] = unary_union([regions['MY'], regions['SG']])
+    for code, geom in regions.items():
         data = {"type": "Feature", "properties": {"country": code,
                 "buffer_m": BUFFER_M, "source": "Natural Earth v5.1.2, 1:10m admin-0 countries"},
                 "geometry": mapping(geom)}
