@@ -7,7 +7,7 @@ on:
         type: choice
         required: true
         default: ALL
-        options: [ALL, MM, LA, KH, VN, MY, SG, DEPLOY]
+        options: [ALL, MM, LA, KH, VN, MY, SG, MY-SG, DEPLOY]
 permissions:
   contents: write
   pages: write
@@ -27,7 +27,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       TAG: terraindata-z10
       COUNTRY: ${{ inputs.country }}
-      PATTERN: '(MM|LA|KH|VN|MY|SG)-terrain\.pmtiles'
+      PATTERN: '(MM|LA|KH|VN|MY|SG|MY-SG)-terrain\.pmtiles'
       LIMIT: '900000000'
     steps:
       - uses: actions/checkout@v4
@@ -63,7 +63,7 @@ jobs:
           set -euo pipefail
           case "$COUNTRY" in
             ALL) codes=(MM LA KH VN MY SG);;
-            MM|LA|KH|VN|MY|SG) codes=("$COUNTRY");;
+            MM|LA|KH|VN|MY|SG|MY-SG) codes=("$COUNTRY");;
             *) exit 1;;
           esac
           for code in "${codes[@]}"; do
@@ -71,6 +71,11 @@ jobs:
             test -s "new/$code-terrain.pmtiles"
           done
           cp new/*.pmtiles site/
+          if [[ "$COUNTRY" == MY-SG && -f "site/MY-terrain.pmtiles" && -f "site/SG-terrain.pmtiles" ]]; then
+            old=$(( $(stat -c%s "site/MY-terrain.pmtiles") + $(stat -c%s "site/SG-terrain.pmtiles") ))
+            combined=$(stat -c%s "new/MY-SG-terrain.pmtiles")
+            printf 'MY+SG old: %s bytes; combined: %s bytes; savings after retirement: %s bytes\n' "$old" "$combined" "$((old-combined))" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Stage and validate complete candidate site
         run: |
           set -euo pipefail
@@ -85,7 +90,7 @@ jobs:
             gh release create "$TAG" --target main --latest=false --title "TerrainData" --notes "Country PMTiles, planning only."
           fi
           gh release upload "$TAG" new/*.pmtiles --clobber
-      - name: Save all six generated regions for review
+      - name: Save generated regions for review
         if: inputs.country != 'DEPLOY'
         uses: actions/upload-artifact@v4
         with:
