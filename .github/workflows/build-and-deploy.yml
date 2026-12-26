@@ -42,6 +42,10 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p site new
+          if [ "$COUNTRY" = "ALL" ]; then
+            echo "COUNTRY=ALL: rebuilding all countries; skipping existing Release download."
+            exit 0
+          fi
           gh release list --limit 100 --json tagName > "$RUNNER_TEMP/releases.json"
           if jq -e --arg tag "$TAG" 'any(.tagName == $tag)' "$RUNNER_TEMP/releases.json"; then
             gh release view "$TAG" --json assets > "$RUNNER_TEMP/assets.json"
@@ -56,7 +60,7 @@ jobs:
         run: |
           set -euo pipefail
           pip install 'shapely==2.1.2' 'pyproj==3.7.2' pmtiles
-          curl -fL --retry 3 --max-time 180 \
+          curl -fL --retry 3 --retry-all-errors --max-time 180 \
             https://raw.githubusercontent.com/nvkelso/natural-earth-vector/v5.1.2/geojson/ne_10m_admin_0_countries.geojson \
             -o "$RUNNER_TEMP/countries.geojson"
           python tools/regions.py "$RUNNER_TEMP/countries.geojson" regions
