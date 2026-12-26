@@ -1,14 +1,35 @@
 """Build planning-only Terrarium PMTiles for a buffered country polygon."""
 import argparse
 import concurrent.futures
+import http.client
 import json
 import math
 import pathlib
+import random
+import threading
 import time
-import urllib.request
 
 from shapely.geometry import shape, box
 from shapely.prepared import prep
+
+_TLS = threading.local()
+_S3_HOST = "s3.amazonaws.com"
+
+def _conn():
+    c = getattr(_TLS, "conn", None)
+    if c is None:
+        c = http.client.HTTPSConnection(_S3_HOST, timeout=40)
+        _TLS.conn = c
+    return c
+
+def _reset_conn():
+    c = getattr(_TLS, "conn", None)
+    if c is not None:
+        try:
+            c.close()
+        except Exception:
+            pass
+        _TLS.conn = None
 
 def tile_xy(lon, lat, z):
     n = 2 ** z
@@ -36,18 +57,27 @@ def jobs_for_region(geom, max_zoom):
 
 def fetch_tile(job):
     z, x, y = job
-    url = f"https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"
+    path = f"/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"
     for attempt in range(4):
         try:
-            with urllib.request.urlopen(url, timeout=40) as response:
-                data = response.read()
+            conn = _conn()
+            conn.request("GET", path, headers={"Connection": "keep-alive"})
+            resp = conn.getresponse()
+            data = resp.read()
+            if resp.status == 404:
+                raise FileNotFoundError(f"HTTP 404 for {job}")
+            if resp.status != 200:
+                raise RuntimeError(f"HTTP {resp.status} for {job}")
             if not data.startswith(b"\x89PNG\r\n\x1a\n"):
                 raise ValueError(f"Not a PNG: {job}")
             return job, data
+        except FileNotFoundError:
+            raise
         except Exception:
+            _reset_conn()
             if attempt == 3:
                 raise
-            time.sleep(attempt + 1)
+            time.sleep((attempt + 1) + random.uniform(0, 0.5))
 
 def build(output, geom, code):
     from pmtiles.writer import Writer
@@ -63,8 +93,10 @@ def build(output, geom, code):
     try:
         with temporary.open("wb") as f, concurrent.futures.ThreadPoolExecutor(max_workers=12) as pool:
             writer = Writer(f)
-            for j, data in pool.map(fetch_tile, jobs):
-                writer.write_tile(zxy_to_tileid(*j), data)
+            batch_size = 256
+            for start in range(0, len(jobs), batch_size):
+                for j, data in pool.map(fetch_tile, jobs[start:start + batch_size]):
+                    writer.write_tile(zxy_to_tileid(*j), data)
             writer.finalize({
                 "tile_type": TileType.PNG,
                 "tile_compression": Compression.NONE,
